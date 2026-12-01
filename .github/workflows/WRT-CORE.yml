@@ -44,7 +44,10 @@ on:
       WRT_TEST:
         required: false
         type: string
-
+      WRT_BUILD_FACTORY:
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: write
   actions: write
@@ -140,54 +143,80 @@ jobs:
             echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages" >> feeds.conf.default
           fi
 
-      - name: Disable Factory Image
+
+      - name: Configure Factory Image
+        if: ${{ inputs.WRT_BUILD_FACTORY != true }}
+        working-directory: ./wrt
+        shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          path = Path("wrt/target/linux/qualcommax/image/ipq60xx.mk")
+          path = Path("target/linux/qualcommax/image/ipq60xx.mk")
+
+          if not path.is_file():
+              raise SystemExit(f"找不到设备镜像定义文件：{path}")
+
           text = path.read_text()
 
-          # 定位雅典娜 RE-CS-02 的设备定义
+          # 精确定位雅典娜 RE-CS-02 的设备定义
           pattern = re.compile(
               r"(?ms)^define Device/jdcloud_re-cs-02[ \t]*\n.*?^endef[ \t]*$"
           )
-          match = pattern.search(text)
 
-          if not match:
-              raise SystemExit("错误：找不到 jdcloud_re-cs-02 设备定义")
+          matches = list(pattern.finditer(text))
 
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"预期找到一个雅典娜设备定义，实际找到 {len(matches)} 个"
+              )
+
+          match = matches[0]
           block = match.group()
 
-          if "$(call Device/EmmcImage)" not in block:
-              raise SystemExit("错误：找不到 Device/EmmcImage")
+          # 确认设备使用 eMMC 镜像定义
+          marker = "\t$(call Device/EmmcImage)"
 
-          # EmmcImage 默认添加 factory.bin。
-          # 覆盖 IMAGES，只保留 sysupgrade.bin。
-          if "\tIMAGES := sysupgrade.bin" not in block:
+          if marker not in block:
+              raise SystemExit("找不到 Device/EmmcImage，停止修改")
+
+          # 覆盖 EmmcImage 默认的镜像列表
+          # 只保留 sysupgrade.bin
+          if "IMAGES := sysupgrade.bin" not in block:
               block = block.replace(
-                  "$(call Device/EmmcImage)",
-                  "$(call Device/EmmcImage)\n\tIMAGES := sysupgrade.bin",
+                  marker,
+                  marker + "\n\tIMAGES := sysupgrade.bin",
                   1
               )
 
-          # 删除设备专门定义的 factory 镜像生成规则。
+          # 删除雅典娜额外定义的 factory 镜像规则
           block, removed = re.subn(
-              r"(?m)^[ \t]*IMAGE/factory\.bin[ \t]*:=.*(?:\n|$)",
+              r"(?m)^[ \t]*IMAGE/factory\.bin[ \t]*:=.*(?:\r?\n|$)",
               "",
               block,
               count=1
           )
 
           if removed != 1:
-              raise SystemExit("错误：没有成功删除 factory 镜像规则")
+              raise SystemExit("没有成功删除 factory 镜像规则")
+
+          # 修改后的内容必须满足预期
+          if "IMAGES := sysupgrade.bin" not in block:
+              raise SystemExit("sysupgrade 镜像列表检查失败")
+
+          if "IMAGE/factory.bin" in block:
+              raise SystemExit("factory 镜像规则仍然存在")
 
           # 写回源码
-          text = text[:match.start()] + block + text[match.end():]
-          path.write_text(text)
+          updated = text[:match.start()] + block + text[match.end():]
+          path.write_text(updated)
 
-          print("已禁用 JDCloud RE-CS-02 factory 镜像，仅保留 sysupgrade.bin")
+          print("========================================")
+          print("雅典娜 Factory 镜像已禁用")
+          print("保留镜像：sysupgrade.bin")
+          print("设备型号：JDCloud RE-CS-02")
+          print("========================================")
           PY
 
       - name: Check Scripts
