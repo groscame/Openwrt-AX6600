@@ -4,9 +4,9 @@
   "source_sha": "b516c96c4410dabd3949ed5bbc29535d61f94c0c",
   "source_short": "b516c96",
   "plugin_fp": "06b4b8c74f80bff697cb4ef99faf87fd2d052a7a883cf4de6cc73c0102fac616",
-  "recorded_at_utc": "2026-12-08T02:30:29Z",
-  "recorded_at_cn": "2026-12-08 10:30:29",
-  "workflow_run": "47965765222",
+  "recorded_at_utc": "2026-12-08T07:43:19Z",
+  "recorded_at_cn": "2026-12-08 15:43:19",
+  "workflow_run": "48007985514",
   "workflow_run_attempt": "1",
   "event": "workflow_dispatch"
 }
