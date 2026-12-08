@@ -398,20 +398,22 @@ download_firmware() {
 # =============================================================================
 # 6. 刷机前安全闸门
 # =============================================================================
+
+# 时间窗单独提前检查：避免白天手动 apply 先下载 85MB 再被拒绝。
+check_window() {
+	[ "${IGNORE_WINDOW:-0}" = "1" ] && return 0
+	H=$(date '+%H' | sed 's/^0*//'); [ -n "$H" ] || H=0
+	if [ "$H" -lt "$WINDOW_START" ] || [ "$H" -ge "$WINDOW_END" ]; then
+		die "当前 ${H} 时不在刷机时间窗 ${WINDOW_START}:00-${WINDOW_END}:00 内（仅该时段自动刷机）" 6
+	fi
+}
+
 safety_gates() {
 	UP=$(awk '{print int($1)}' /proc/uptime)
 	[ "$UP" -ge "$MIN_UPTIME" ] || die "开机仅 ${UP}s < ${MIN_UPTIME}s，跳过（防重启风暴）" 6
 
 	LOAD100=$(awk '{print int($1*100)}' /proc/loadavg)
 	[ "$LOAD100" -lt 800 ] || die "系统负载过高（${LOAD100}%），跳过本次刷机" 6
-
-	# 时间窗：仅在本地时间 WINDOW_START..WINDOW_END-1 之间允许自动刷机
-	if [ "$MODE" = "apply" ] && [ "${IGNORE_WINDOW:-0}" != "1" ]; then
-		H=$(date '+%H' | sed 's/^0*//'); [ -n "$H" ] || H=0
-		if [ "$H" -lt "$WINDOW_START" ] || [ "$H" -ge "$WINDOW_END" ]; then
-			die "当前 ${H} 时不在刷机时间窗 ${WINDOW_START}:00-${WINDOW_END}:00 内（仅该时段自动刷机）" 6
-		fi
-	fi
 
 	# 主动检查关键服务：WiFi 若被判定未运行，刷机后可能彻底失联，故先告警
 	if ! iw dev 2>/dev/null | grep -q Interface && [ -d /sys/class/ieee80211 ]; then
@@ -449,8 +451,11 @@ if [ "$FORCE" != "1" ] && [ "$NEW_NUM" -le "$CUR_NUM" ]; then
 	exit 0
 fi
 
-log "发现新版：$LOCAL_VER → $REMOTE_VER"
+log "发现新版：${LOCAL_VER} → ${REMOTE_VER}"
 [ "$MODE" = "check" ] && exit 10
+
+# apply 在下载前先确认时间窗，白天误触不会白下载。
+[ "$MODE" = "apply" ] && check_window
 
 download_firmware
 

@@ -124,16 +124,20 @@ assert_contains "$UPDATER" '不再回退到通用文件名'
 assert_contains "$UPDATER" '备份目录不能位于下载目录内'
 assert_contains "$UPDATER" '下载目录不能位于备份目录内'
 
+WINDOW_CALL_LINE=$(grep -n 'MODE" = "apply" ] && check_window' "$UPDATER" | cut -d: -f1)
 DOWNLOAD_LINE=$(grep -n '^download_firmware$' "$UPDATER" | cut -d: -f1)
 SAFETY_LINE=$(grep -n '^safety_gates$' "$UPDATER" | cut -d: -f1)
 BACKUP_LINE=$(grep -n '^do_backup$' "$UPDATER" | cut -d: -f1)
 APPLY_LINE=$(line_of "$UPDATER" 'exec $CMD "$WORK/$BIN"')
 [ -n "$DOWNLOAD_LINE" ] && [ -n "$SAFETY_LINE" ] && [ -n "$BACKUP_LINE" ] && [ -n "$APPLY_LINE" ] \
     || fail "无法识别主流程"
+[ -n "$WINDOW_CALL_LINE" ] || fail "缺少下载前的时间窗检查调用"
+[ "$WINDOW_CALL_LINE" -lt "$DOWNLOAD_LINE" ] \
+    || fail "时间窗检查必须在下载之前，避免白天误触白下载"
 [ "$DOWNLOAD_LINE" -lt "$SAFETY_LINE" ] \
     && [ "$SAFETY_LINE" -lt "$BACKUP_LINE" ] \
     && [ "$BACKUP_LINE" -lt "$APPLY_LINE" ] \
-    || fail "主流程顺序必须保持下载→安全闸门→备份→刷机"
+    || fail "主流程顺序必须保持时间窗→下载→安全闸门→备份→刷机"
 pass "更新器安全断言与主流程顺序"
 
 # 5. 危险配置必须在 clean 前被拒绝，且不得删除已有文件。
