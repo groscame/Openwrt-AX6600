@@ -38,6 +38,14 @@ env:
   SOURCE_REPO: ones20250/immortalwrt_ipq
   SOURCE_BRANCH: owrt
   STATE_BRANCH: build-state
+  # 固件构建实际使用的外部插件源（与 Scripts/Packages.sh、WRT-CORE 的 passwall_packages feed 对应）。
+  # 任一插件源的 HEAD 变化都会触发一次编译，满足“只要有一个插件需要更新就编译”。
+  PLUGIN_REPOS: |
+    vernesong/OpenClash master
+    Openwrt-Passwall/openwrt-passwall2 main
+    sirpdboy/luci-app-partexp main
+    ones20250/packages main
+    Openwrt-Passwall/openwrt-passwall-packages main
 
 jobs:
   upstream-check:
@@ -47,6 +55,7 @@ jobs:
       changed: ${{ steps.diff.outputs.changed }}
       upstream_sha: ${{ steps.upstream.outputs.sha }}
       last_sha: ${{ steps.last.outputs.sha }}
+      plugin_fp: ${{ steps.upstream.outputs.plugin_fp }}
     steps:
       - name: 读取固件源码最新 commit
         id: upstream
@@ -59,6 +68,21 @@ jobs:
           fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "上游 ${SOURCE_REPO}/${SOURCE_BRANCH} 最新 commit: ${SHA:0:7}"
+
+          PLUGIN_LINES=""
+          while read -r REPO BRANCH; do
+            [ -n "$REPO" ] || continue
+            PSA=$(git ls-remote "https://github.com/${REPO}.git" "refs/heads/${BRANCH}" | awk '{print $1}')
+            if [ -z "$PSA" ]; then
+              echo "无法读取插件源 ${REPO}/${BRANCH} 的最新 commit" >&2
+              exit 1
+            fi
+            PLUGIN_LINES="${PLUGIN_LINES}${REPO}=${PSA}\n"
+            echo "插件源 ${REPO}/${BRANCH}: ${PSA:0:7}"
+          done <<< "$PLUGIN_REPOS"
+          PLUGIN_FP=$(printf '%b' "$PLUGIN_LINES" | sort | sha256sum | awk '{print $1}')
+          echo "plugin_fp=$PLUGIN_FP" >> "$GITHUB_OUTPUT"
+          echo "插件指纹: $PLUGIN_FP"
 
       - name: Checkout 状态工作区
         uses: actions/checkout@v4
@@ -76,11 +100,14 @@ jobs:
         run: |
           set -euo pipefail
           SHA=""
+          FP=""
           if [ -f state/last-build.json ]; then
             SHA=$(python3 -c "import json;print(json.load(open('state/last-build.json')).get('source_sha',''))" 2>/dev/null || true)
+            FP=$(python3 -c "import json;print(json.load(open('state/last-build.json')).get('plugin_fp',''))" 2>/dev/null || true)
           fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "上次成功编译的 commit: ${SHA:-<无记录，首次运行>}"
+          echo "plugin_fp=$FP" >> "$GITHUB_OUTPUT"
+          echo "上次成功编译的 commit: ${SHA:-<无记录，首次运行>}，插件指纹: ${FP:-<无记录>}"
 
       - name: 判定是否需要编译
         id: diff
@@ -91,6 +118,8 @@ jobs:
           set -euo pipefail
           UP="${{ steps.upstream.outputs.sha }}"
           LAST="${{ steps.last.outputs.sha }}"
+          FP="${{ steps.upstream.outputs.plugin_fp }}"
+          LAST_FP="${{ steps.last.outputs.plugin_fp }}"
           if [ "$TEST" = "true" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "仅出配置模式，直接执行；成功后不记录状态。"
@@ -100,12 +129,15 @@ jobs:
           elif [ -z "$LAST" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "无历史记录，首次编译以建立基线。"
-          elif [ "$UP" = "$LAST" ]; then
+          elif [ -z "$LAST_FP" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "缺少插件指纹基线，编译一次以建立完整基线。"
+          elif [ "$UP" = "$LAST" ] && [ "$FP" = "$LAST_FP" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "上游未变化（${UP:0:7}），本次跳过编译。"
+            echo "上游与插件源均未变化（${UP:0:7}），本次跳过编译。"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "上游有更新：${LAST:0:7} -> ${UP:0:7}，开始编译。"
+            echo "检测到变化：源码 ${LAST:0:7} -> ${UP:0:7}；插件指纹 ${LAST_FP:0:12} -> ${FP:0:12}，开始编译。"
           fi
 
   build:
@@ -152,6 +184,7 @@ jobs:
       - name: 写入最新状态
         env:
           UP_SHA: ${{ needs.upstream-check.outputs.upstream_sha }}
+          PLUGIN_FP: ${{ needs.upstream-check.outputs.plugin_fp }}
         run: |
           set -euo pipefail
           UP_SHORT="${UP_SHA:0:7}"
@@ -161,6 +194,7 @@ jobs:
             "source_branch": "${SOURCE_BRANCH}",
             "source_sha": "${UP_SHA}",
             "source_short": "${UP_SHORT}",
+            "plugin_fp": "${PLUGIN_FP}",
             "recorded_at_utc": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
             "recorded_at_cn": "$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')",
             "workflow_run": "${{ github.run_id }}",
