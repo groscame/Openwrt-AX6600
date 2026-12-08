@@ -54,8 +54,11 @@ cp "$MODERN_UC_FILE" "$TMP_DIR/mac80211.uc.orig"
 # 执行 Settings.sh 中历史原版的 sed 替换命令
 WRT_SSID="OWRT"
 WRT_WORD="12345678"
-sed -i "s/ssid='.*'/ssid='$WRT_SSID'/g" "$MODERN_UC_FILE"
-sed -i "s/key='.*'/key='$WRT_WORD'/g" "$MODERN_UC_FILE"
+# 用临时文件保持 GNU/BSD sed 行为一致，避免 macOS 将替换文本误当作 -i 后缀。
+sed -e "s/ssid='.*'/ssid='$WRT_SSID'/g" \
+    -e "s/key='.*'/key='$WRT_WORD'/g" \
+    "$MODERN_UC_FILE" > "$TMP_DIR/mac80211.uc.modified"
+mv "$TMP_DIR/mac80211.uc.modified" "$MODERN_UC_FILE"
 
 # 断言：旧版 sed 替换前后文件内容 100% 完全一致，替换命中数严格为 0
 if ! cmp -s "$MODERN_UC_FILE" "$TMP_DIR/mac80211.uc.orig"; then

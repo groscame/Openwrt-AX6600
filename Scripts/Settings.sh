@@ -1,5 +1,34 @@
 #!/bin/bash
 
+# 兼容 GNU/Linux 与 BSD/macOS：sed -i 的后缀语法不同，统一用临时文件回写。
+# 回写到原文件而不是直接 mv，保留构建树中文件的权限和符号链接。
+sed_in_place() {
+	# 支持 sed 选项（如 -E），最后两个参数必须是表达式与文件。
+	local SED_OPTS=""
+	local TMP_FILE RC
+
+	while [ "$#" -gt 2 ]; do
+		case "$1" in
+			-*) SED_OPTS="$SED_OPTS $1"; shift ;;
+			*) break ;;
+		esac
+	done
+	[ "$#" -eq 2 ] || return 2
+
+	local SED_EXPR="$1"
+	local FILE="$2"
+
+	TMP_FILE=$(mktemp "${FILE}.sed.XXXXXX") || return 1
+	if sed $SED_OPTS "$SED_EXPR" "$FILE" > "$TMP_FILE"; then
+		cat "$TMP_FILE" > "$FILE"
+		RC=$?
+	else
+		RC=$?
+	fi
+	rm -f "$TMP_FILE"
+	return "$RC"
+}
+
 apply_sed_to_matches() {
 	local SEARCH_DIR=$1
 	local FILE_NAME=$2
@@ -9,7 +38,7 @@ apply_sed_to_matches() {
 	MATCHES=$(find "$SEARCH_DIR" -type f -name "$FILE_NAME" 2>/dev/null)
 	if [ -n "$MATCHES" ]; then
 		while IFS= read -r TARGET_FILE; do
-			sed -i "$SED_EXPR" "$TARGET_FILE"
+			sed_in_place "$SED_EXPR" "$TARGET_FILE"
 		done <<< "$MATCHES"
 	fi
 }
@@ -71,16 +100,16 @@ patch_wifi_template() {
 		local safe_ssid safe_key
 		safe_ssid=$(escape_sed "$(escape_ucode_str "$TARGET_SSID")")
 		safe_key=$(escape_sed "$(escape_ucode_str "$TARGET_WORD")")
-		sed -i "s/ssid: ['\"][^'\"]*['\"]/ssid: '$safe_ssid'/g" "$TPL" 2>/dev/null || true
-		sed -i "s/encryption: ['\"]none['\"]/encryption: 'psk2',\n\t\tkey: '$safe_key'/g" "$TPL" 2>/dev/null || true
-		sed -i "s/disabled:[[:space:]]*1/disabled: 0,\n\t\tcountry: 'CN'/g" "$TPL" 2>/dev/null || true
+		sed_in_place "s/ssid: ['\"][^'\"]*['\"]/ssid: '$safe_ssid'/g" "$TPL" || return 1
+		sed_in_place "s/encryption: ['\"]none['\"]/encryption: 'psk2',\n\t\tkey: '$safe_key'/g" "$TPL" || return 1
+		sed_in_place "s/disabled:[[:space:]]*1/disabled: 0,\n\t\tcountry: 'CN'/g" "$TPL" || return 1
 	elif [[ "$TPL" == *".sh" ]]; then
 		local safe_ssid safe_key
 		safe_ssid=$(escape_sed "$(escape_sh_uci_str "$TARGET_SSID")")
 		safe_key=$(escape_sed "$(escape_sh_uci_str "$TARGET_WORD")")
-		sed -i "s/option disabled ['\"]\?1['\"]\?/option disabled '0'\n\t\toption country 'CN'/g" "$TPL" 2>/dev/null || true
-		sed -i "s/option ssid ['\"]\?[^'\"]*['\"]\?/option ssid $safe_ssid/g" "$TPL" 2>/dev/null || true
-		sed -i "s/option encryption ['\"]\?none['\"]\?/option encryption 'psk2'\n\t\toption key $safe_key/g" "$TPL" 2>/dev/null || true
+		sed_in_place "s/option disabled ['\"]*1['\"]*/option disabled '0'\n\t\toption country 'CN'/g" "$TPL" || return 1
+		sed_in_place "s/option ssid ['\"]*[^'\"]*['\"]*/option ssid $safe_ssid/g" "$TPL" || return 1
+		sed_in_place "s/option encryption ['\"]*none['\"]*/option encryption 'psk2'\n\t\toption key $safe_key/g" "$TPL" || return 1
 	fi
 }
 
@@ -325,8 +354,8 @@ if [ -n "$HDP_INIT_FILES" ]; then
 	while IFS= read -r hdp_init; do
 		[ -n "$hdp_init" ] || continue
 		if ! grep -q "IPKG_INSTROOT" "$hdp_init" 2>/dev/null; then
-			sed -i -E 's/^[[:space:]]*START=([0-9]+)/[ -n "$IPKG_INSTROOT" ] \&\& START="" || START=\1/' "$hdp_init"
-			sed -i -E 's/^[[:space:]]*STOP=([0-9]+)/[ -n "$IPKG_INSTROOT" ] \&\& STOP="" || STOP=\1/' "$hdp_init"
+			sed_in_place -E 's/^[[:space:]]*START=([0-9]+)/[ -n "$IPKG_INSTROOT" ] \&\& START="" || START=\1/' "$hdp_init"
+			sed_in_place -E 's/^[[:space:]]*STOP=([0-9]+)/[ -n "$IPKG_INSTROOT" ] \&\& STOP="" || STOP=\1/' "$hdp_init"
 		fi
 	done <<< "$HDP_INIT_FILES"
 fi
@@ -409,12 +438,12 @@ if [ -f "$CFG_FILE" ]; then
 	#修改默认IP地址
 	if [ -n "$WRT_IP" ]; then
 		SAFE_WRT_IP=$(escape_sed "$WRT_IP")
-		sed -i "s/192\.168\.[0-9]*\.[0-9]*/$SAFE_WRT_IP/g" "$CFG_FILE"
+		sed_in_place "s/192\.168\.[0-9]*\.[0-9]*/$SAFE_WRT_IP/g" "$CFG_FILE"
 	fi
 	#修改默认主机名
 	if [ -n "$WRT_NAME" ]; then
 		SAFE_WRT_NAME=$(escape_sed "$WRT_NAME")
-		sed -i "s/hostname='.*'/hostname='$SAFE_WRT_NAME'/g" "$CFG_FILE"
+		sed_in_place "s/hostname='.*'/hostname='$SAFE_WRT_NAME'/g" "$CFG_FILE"
 	fi
 fi
 
@@ -442,7 +471,10 @@ if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]]; then
 	#无WIFI配置调整Q6大小
 	if [[ "${WRT_CONFIG,,}" == *"wifi"* && "${WRT_CONFIG,,}" == *"no"* ]]; then
 		if [ -d "$DTS_PATH" ]; then
-			find "$DTS_PATH" -type f ! -iname '*nowifi*' -exec sed -i 's/ipq6018.dtsi/ipq6018-nowifi.dtsi/g' {} +
+			while IFS= read -r dts_file; do
+				[ -n "$dts_file" ] || continue
+				sed_in_place 's/ipq6018.dtsi/ipq6018-nowifi.dtsi/g' "$dts_file"
+			done < <(find "$DTS_PATH" -type f ! -iname '*nowifi*')
 			echo "qualcommax set up nowifi successfully!"
 		fi
 	fi
@@ -465,7 +497,7 @@ if [ -f "$CONF_FILE" ]; then
 		echo "Memory patch: value not found, added $MIN_FREE_VAL."
 	else
 		if [ "$CURRENT_VAL" -lt "$MIN_FREE_VAL" ]; then
-			sed -i "s/^vm\.min_free_kbytes=.*/vm.min_free_kbytes=$MIN_FREE_VAL/" "$CONF_FILE"
+			sed_in_place "s/^vm\.min_free_kbytes=.*/vm.min_free_kbytes=$MIN_FREE_VAL/" "$CONF_FILE"
 			echo "Memory patch: upgraded $CURRENT_VAL -> $MIN_FREE_VAL."
 		else
 			echo "Memory patch: current value ($CURRENT_VAL) is sufficient, skipped."

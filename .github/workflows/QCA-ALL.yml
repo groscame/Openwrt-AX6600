@@ -1,16 +1,8 @@
 #CI项目
 name: QCA-ALL
 
-#CI计划
+# 手动备用入口。定时与推送编译统一由 On-Demand-Build.yml 负责，避免无变化重复构建。
 on:
-  #自动编译：当Auto-Clean运行完成后
-  workflow_run:
-    workflows: ["Auto-Clean"]
-    types:
-      - completed
-  schedule:
-    - cron: '17 18 * * *'
-  #手动编译
   workflow_dispatch:
     inputs:
       PACKAGE:

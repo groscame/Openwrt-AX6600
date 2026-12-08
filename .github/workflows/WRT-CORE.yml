@@ -43,7 +43,8 @@ on:
         default: PURE
       WRT_TEST:
         required: false
-        type: string
+        type: boolean
+        default: false
       WRT_BUILD_FACTORY:
         required: false
         type: boolean
@@ -543,7 +544,16 @@ jobs:
             echo "- Kernel: \`$WRT_KVER\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload Test Config
+        if: env.WRT_TEST == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-config-${{env.WRT_CONFIG}}-${{env.WRT_PROFILE}}-${{env.WRT_INFO}}-${{github.run_attempt}}
+          path: ./wrt/upload/*.*
+          retention-days: 7
+
       - name: Release Firmware
+        if: env.WRT_TEST != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.WRT_CONFIG }}-${{ env.WRT_PROFILE }}-${{ env.WRT_INFO }}-${{ env.WRT_BRANCH }}-${{ env.WRT_DATE }}

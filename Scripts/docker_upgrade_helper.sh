@@ -25,6 +25,23 @@ require_cmd() {
     }
 }
 
+# 精确读取 tar 归档内以指定名称结尾的成员字节数。
+# 不解析 `tar -tvf` 的列，因为 GNU tar 与 BSD/macOS bsdtar 的列布局不同
+# （大小分别位于第 3 列与第 4 列），按列取值会在 macOS 上误判为 0 并错误阻断刷机。
+tar_member_size() {
+    _img="$1"
+    _want="$2"
+    _entry=$(tar -tf "$_img" 2>/dev/null | awk -v w="$_want" '
+        index($0, w) == length($0) - length(w) + 1 { print; exit }
+    ')
+    [ -n "$_entry" ] || { echo 0; return 0; }
+    _bytes=$(tar -xOf "$_img" "$_entry" 2>/dev/null | wc -c | tr -d ' ')
+    case "$_bytes" in
+        ''|*[!0-9]*) _bytes=0 ;;
+    esac
+    echo "$_bytes"
+}
+
 # 获取带 SYS_ROOT 隔离前缀的系统路径
 get_sys_path() {
     p="$1"
@@ -403,7 +420,7 @@ do_precheck() {
             require_cmd sha256sum
             ACTUAL_SHA=$(sha256sum "$IMAGE_PATH" | awk '{print $1}')
             if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-                log_error "固件 SHA256 校验不匹配！预期: $EXPECTED_SHA，实际: $ACTUAL_SHA"
+                log_error "固件 SHA256 校验不匹配！预期: ${EXPECTED_SHA}，实际: ${ACTUAL_SHA}"
                 exit 1
             fi
             log_info "固件 SHA256 校验通过: $ACTUAL_SHA"
@@ -421,11 +438,8 @@ do_precheck() {
         ACTUAL_KERN_BYTES=0
         ACTUAL_ROOT_BYTES=0
         if tar -tf "$IMAGE_PATH" >/dev/null 2>&1; then
-            TAR_ENTRIES=$(tar -tvf "$IMAGE_PATH" 2>/dev/null || true)
-            ACTUAL_KERN_BYTES=$(echo "$TAR_ENTRIES" | awk '$NF ~ /(^|\/)kernel$/ {print $3}' | head -n 1 || echo 0)
-            ACTUAL_ROOT_BYTES=$(echo "$TAR_ENTRIES" | awk '$NF ~ /(^|\/)root$/ {print $3}' | head -n 1 || echo 0)
-            case "$ACTUAL_KERN_BYTES" in ''|*[!0-9]*) ACTUAL_KERN_BYTES=0 ;; esac
-            case "$ACTUAL_ROOT_BYTES" in ''|*[!0-9]*) ACTUAL_ROOT_BYTES=0 ;; esac
+            ACTUAL_KERN_BYTES=$(tar_member_size "$IMAGE_PATH" "kernel")
+            ACTUAL_ROOT_BYTES=$(tar_member_size "$IMAGE_PATH" "root")
         fi
 
         if [ "$ACTUAL_KERN_BYTES" -le 0 ]; then
@@ -649,7 +663,7 @@ do_backup() {
                 # Redis
                 case "$rcname$rcimg" in
                     *redis*|*Redis*)
-                        log_info "检测到运行中的 Redis 容器: $rcname，正在触发 SAVE 刷新持久化..."
+                        log_info "检测到运行中的 Redis 容器: ${rcname}，正在触发 SAVE 刷新持久化..."
                         docker exec "$rcid" redis-cli SAVE >/dev/null 2>&1 || docker exec "$rcid" redis-cli BGSAVE >/dev/null 2>&1 || true
                         ;;
                 esac
@@ -1158,7 +1172,7 @@ EOF_REC
             [ -e "$vitem" ] || continue
             vbase=$(basename "$vitem")
             if ! echo "$TAR_VOL_LIST" | grep -q "volumes/$vbase"; then
-                log_error "Named Volumes 归档遗漏了 volume: $vbase！"
+                log_error "Named Volumes 归档遗漏了 volume: ${vbase}！"
                 exit 1
             fi
         done
@@ -1585,7 +1599,21 @@ do_restore() {
 
         # 同步 daemon.json
         if [ -f "$ETC_DIR/docker/daemon.json" ] && command -v sed >/dev/null 2>&1; then
-            sed -i "s|\"data-root\": *\"[^\"]*\"|\"data-root\": \"$TARGET_DATA_ABS\"|g" "$ETC_DIR/docker/daemon.json"
+            # GNU 与 BSD sed 的 -i 语法不同；先写临时文件，再回写以兼容两种环境。
+            daemon_tmp="$ETC_DIR/docker/daemon.json.sed.$$"
+            if sed "s|\"data-root\": *\"[^\"]*\"|\"data-root\": \"$TARGET_DATA_ABS\"|g" \
+                "$ETC_DIR/docker/daemon.json" > "$daemon_tmp"; then
+                cat "$daemon_tmp" > "$ETC_DIR/docker/daemon.json" || {
+                    rm -f "$daemon_tmp"
+                    log_error "更新 daemon.json 失败！"
+                    exit 1
+                }
+                rm -f "$daemon_tmp"
+            else
+                rm -f "$daemon_tmp"
+                log_error "生成 daemon.json 更新内容失败！"
+                exit 1
+            fi
         fi
     fi
 

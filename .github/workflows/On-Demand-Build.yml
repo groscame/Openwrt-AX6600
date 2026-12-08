@@ -1,0 +1,186 @@
+# =============================================================================
+# 按需编译（On-Demand Build）
+# - 定时检查上游 commit；无变化时跳过编译。
+# - 本仓库自身改动不自动编译：由用户手动运行（可 FORCE_BUILD 或 TEST）。
+# - 手动运行可强制编译或仅生成配置（TEST）。
+# - 上次成功编译的 commit 保存在独立 build-state 分支，失败和 TEST 不记账。
+# =============================================================================
+name: On-Demand Build
+
+on:
+  schedule:
+    # 北京时间每天 05:00（UTC 21:00）检查上游。
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+    inputs:
+      FORCE_BUILD:
+        description: '强制编译（忽略上游是否变化）'
+        type: boolean
+        default: false
+      PACKAGE:
+        description: '手动调整插件包，多个请用换行符隔开。'
+        required: false
+        type: string
+      TEST:
+        description: '仅输出配置文件，不编译、不发布 Release、不更新状态。'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: on-demand-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPO: ones20250/immortalwrt_ipq
+  SOURCE_BRANCH: owrt
+  STATE_BRANCH: build-state
+
+jobs:
+  upstream-check:
+    name: 检查上游与本仓库变化
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      upstream_sha: ${{ steps.upstream.outputs.sha }}
+      last_sha: ${{ steps.last.outputs.sha }}
+    steps:
+      - name: 读取固件源码最新 commit
+        id: upstream
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote "https://github.com/${SOURCE_REPO}.git" "refs/heads/${SOURCE_BRANCH}" | awk '{print $1}')
+          if [ -z "$SHA" ]; then
+            echo "无法读取上游 ${SOURCE_REPO}/${SOURCE_BRANCH} 的最新 commit" >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "上游 ${SOURCE_REPO}/${SOURCE_BRANCH} 最新 commit: ${SHA:0:7}"
+
+      - name: Checkout 状态工作区
+        uses: actions/checkout@v4
+        with:
+          path: state
+
+      - name: 准备 build-state 分支
+        working-directory: state
+        run: |
+          cp "$GITHUB_WORKSPACE/state/.github/scripts/prepare-build-state.sh" "$RUNNER_TEMP/prepare-build-state.sh"
+          bash "$RUNNER_TEMP/prepare-build-state.sh" "$STATE_BRANCH"
+
+      - name: 读取上次成功编译的 commit
+        id: last
+        run: |
+          set -euo pipefail
+          SHA=""
+          if [ -f state/last-build.json ]; then
+            SHA=$(python3 -c "import json;print(json.load(open('state/last-build.json')).get('source_sha',''))" 2>/dev/null || true)
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "上次成功编译的 commit: ${SHA:-<无记录，首次运行>}"
+
+      - name: 判定是否需要编译
+        id: diff
+        env:
+          FORCE: ${{ inputs.FORCE_BUILD }}
+          TEST: ${{ inputs.TEST }}
+        run: |
+          set -euo pipefail
+          UP="${{ steps.upstream.outputs.sha }}"
+          LAST="${{ steps.last.outputs.sha }}"
+          if [ "$TEST" = "true" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "仅出配置模式，直接执行；成功后不记录状态。"
+          elif [ "$FORCE" = "true" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "手动指定强制编译。"
+          elif [ -z "$LAST" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "无历史记录，首次编译以建立基线。"
+          elif [ "$UP" = "$LAST" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "上游未变化（${UP:0:7}），本次跳过编译。"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "上游有更新：${LAST:0:7} -> ${UP:0:7}，开始编译。"
+          fi
+
+  build:
+    name: 编译固件
+    needs: upstream-check
+    if: needs.upstream-check.outputs.changed == 'true'
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      WRT_CONFIG: IPQ60XX-WIFI-YES
+      WRT_THEME: bootstrap
+      WRT_NAME: OWRT
+      WRT_SSID: OWRT
+      WRT_WORD: 12345678
+      WRT_IP: 192.168.10.1
+      WRT_PW: 无
+      WRT_REPO: https://github.com/ones20250/immortalwrt_ipq.git
+      WRT_BRANCH: owrt
+      WRT_SOURCE: ones20250/immortalwrt_ipq
+      WRT_PACKAGE: ${{ inputs.PACKAGE }}
+      WRT_PROFILE: PLUS
+      WRT_TEST: ${{ inputs.TEST || false }}
+      WRT_BUILD_FACTORY: false
+
+  record-state:
+    name: 记录成功编译状态
+    needs: [upstream-check, build]
+    if: >-
+      needs.upstream-check.outputs.changed == 'true' &&
+      needs.build.result == 'success' &&
+      inputs.TEST != true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 状态工作区
+        uses: actions/checkout@v4
+        with:
+          path: state
+
+      - name: 准备 build-state 分支
+        working-directory: state
+        run: |
+          cp "$GITHUB_WORKSPACE/state/.github/scripts/prepare-build-state.sh" "$RUNNER_TEMP/prepare-build-state.sh"
+          bash "$RUNNER_TEMP/prepare-build-state.sh" "$STATE_BRANCH"
+
+      - name: 写入最新状态
+        env:
+          UP_SHA: ${{ needs.upstream-check.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          UP_SHORT="${UP_SHA:0:7}"
+          cat > state/last-build.json <<JSON
+          {
+            "source_repo": "${SOURCE_REPO}",
+            "source_branch": "${SOURCE_BRANCH}",
+            "source_sha": "${UP_SHA}",
+            "source_short": "${UP_SHORT}",
+            "recorded_at_utc": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')",
+            "recorded_at_cn": "$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')",
+            "workflow_run": "${{ github.run_id }}",
+            "workflow_run_attempt": "${{ github.run_attempt }}",
+            "event": "${{ github.event_name }}"
+          }
+          JSON
+          python3 -m json.tool state/last-build.json >/dev/null
+          echo "已记录上游 commit: ${UP_SHA}"
+
+      - name: 提交并推送状态
+        working-directory: state
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last-build.json
+          if git diff --cached --quiet; then
+            echo "状态无变化，无需提交。"
+          else
+            git commit -m "record upstream ${{ needs.upstream-check.outputs.upstream_sha }}"
+            git push origin "$STATE_BRANCH"
+          fi

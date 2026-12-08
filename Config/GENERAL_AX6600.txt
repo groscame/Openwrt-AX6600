@@ -22,7 +22,9 @@ CONFIG_PACKAGE_kmod-nf-ipt=n
 CONFIG_PACKAGE_iptables=n
 
 #删除插件
-CONFIG_PACKAGE_luci-app-attendedsysupgrade=y
+# attendedsysupgrade 依赖第三方 ASU 服务器，且无法服务本仓库的定制固件（会误报“无更新”），
+# 同时引入外部构建服务信任面；统一关闭，升级改由 ax6600-update 基于本仓库 Release 完成。
+CONFIG_PACKAGE_luci-app-attendedsysupgrade=n
 CONFIG_PACKAGE_luci-app-wol=y
 CONFIG_PACKAGE_luci-app-gecoosac=n
 CONFIG_PACKAGE_luci-app-upnp=y
