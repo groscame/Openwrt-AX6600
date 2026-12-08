@@ -114,7 +114,7 @@ jobs:
           esac
           echo "WRT_PROFILE=$WRT_PROFILE_UPPER" >> $GITHUB_ENV
           if [[ "$WRT_PROFILE_UPPER" == "PLUS" ]]; then
-            echo "WRT_PROFILE_DESC=Plus 版，预装 OpenClash、AdGuard Home、Tailscale、Samba4、网络唤醒（wolultra）、athena-led 与 zram；PassWall/Docker/DDNS/ttyd/UPnP 等已按需化，需要时用 apk 安装" >> $GITHUB_ENV
+            echo "WRT_PROFILE_DESC=Plus 版，预装 OpenClash、AdGuard Home、Tailscale、Samba4、DDNS、ttyd、UPnP（默认关闭）、banip、sqm、autoreboot、statistics、wolultra、athena-led、zram 等；PassWall/PassWall2 未编入，需要时自行安装" >> $GITHUB_ENV
           else
             echo "WRT_PROFILE_DESC=纯净版，轻量稳定，仅含基础网络与常用管理插件，扩展插件按需自行安装" >> $GITHUB_ENV
           fi

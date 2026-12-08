@@ -6,15 +6,31 @@ CONFIG_PACKAGE_luci-app-dockerman=n
 CONFIG_PACKAGE_dockerd=n
 CONFIG_PACKAGE_docker=n
 CONFIG_PACKAGE_docker-compose=n
-# 仅保留防火墙/NAT 所需的 kmod；Docker 专用 tini/veth/ipvs/ikconfig 不再编入
+CONFIG_PACKAGE_tini=y
+CONFIG_PACKAGE_kmod-veth=y
+CONFIG_PACKAGE_kmod-ikconfig=y
+CONFIG_PACKAGE_kmod-nf-ipvs=y
 CONFIG_PACKAGE_kmod-nf-nat=y
 CONFIG_PACKAGE_kmod-nf-nat6=y
 CONFIG_PACKAGE_kmod-nft-nat=y
 CONFIG_PACKAGE_kmod-nft-offload=y
 CONFIG_PACKAGE_kmod-nft-compat=y
 
-# PassWall / PassWall2 已按需化：不再克隆源码、不再加入 passwall_packages feed。
-# 需要时可在 LuCI 软件包或 apk 中自行安装，不影响 OpenClash 使用。
+# PassWall / PassWall2：不使用（已确认未安装、无进程），显式 is not set，便于回退
+# CONFIG_PACKAGE_luci-app-passwall2 is not set
+# CONFIG_PACKAGE_luci-app-passwall2_Basic_Core_All is not set
+# CONFIG_PACKAGE_luci-app-passwall2_Iptables_Transparent_Proxy is not set
+# CONFIG_PACKAGE_luci-app-passwall2_Nftables_Transparent_Proxy is not set
+# CONFIG_PACKAGE_luci-app-passwall2_INCLUDE_Haproxy is not set
+# CONFIG_PACKAGE_luci-app-passwall2_INCLUDE_Shadowsocks_Rust_Client is not set
+# CONFIG_PACKAGE_luci-app-passwall2_INCLUDE_ShadowsocksR_Libev_Client is not set
+# CONFIG_PACKAGE_luci-app-passwall2_INCLUDE_Simple_Obfs is not set
+# CONFIG_PACKAGE_luci-app-passwall2_INCLUDE_V2ray_Plugin is not set
+# CONFIG_PACKAGE_luci-app-passwall is not set
+# CONFIG_PACKAGE_v2ray-geoip is not set
+# CONFIG_PACKAGE_v2ray-geosite is not set
+# CONFIG_PACKAGE_geoview is not set
+
 # OpenClash
 CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-compat=y
@@ -29,13 +45,21 @@ CONFIG_PACKAGE_luci-app-adguardhome=y
 CONFIG_PACKAGE_adguardhome=y
 CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
 
-# 仅保留 wolultra（Packages.sh 的 viking 源）；partexp 已移出编译
+# 实用工具（对应源码由 Packages.sh 在 PLUS 版克隆）
+CONFIG_PACKAGE_luci-app-partexp=y
 CONFIG_PACKAGE_luci-app-wolultra=y
 
 # 实用工具（来自官方 feeds；samba4 文件共享已在通用配置 GENERAL_AX6600.txt 中启用）
-# 已移出编译：ttyd（网页 SSH，改用系统 SSH）
-# 已移出编译：UPnP（自动开端口，安全面较大；需要时再装）
-# 已移出编译：DDNS（远程访问用 Tailscale 即可）
+# 终端（网页 SSH）
+CONFIG_PACKAGE_luci-app-ttyd=y
+# UPnP 自动端口转发（通用配置中为 n，此处覆盖，仅 PLUS 启用）
+CONFIG_PACKAGE_luci-app-upnp=y
+# 动态域名解析（服务商定义是独立子包，不加则界面服务商列表为空）
+CONFIG_PACKAGE_luci-app-ddns=y
+CONFIG_PACKAGE_ddns-scripts-services=y
+CONFIG_PACKAGE_ddns-scripts-aliyun=y
+CONFIG_PACKAGE_ddns-scripts-dnspod=y
+CONFIG_PACKAGE_ddns-scripts-cloudflare=y
 
 # WireGuard 用户态工具与 LuCI 协议支持（issue #15 用户请求；
 # 驱动 kmod-wireguard 已在通用配置 GENERAL_AX6600.txt 中启用，此处补齐配置与管理所需部分）
@@ -63,11 +87,20 @@ CONFIG_PACKAGE_smartdns-ui=n
 # 解除网易云音乐播放限制
 CONFIG_PACKAGE_luci-app-unblockneteasemusic=y
 
-# 已移出编译：banip（与 OpenClash 分流叠加收益低，且占内存）
+# 网络安全
+CONFIG_PACKAGE_banip=y
+CONFIG_PACKAGE_luci-app-banip=y
+CONFIG_PACKAGE_luci-i18n-banip-zh-cn=y
 
-# 已移出编译：diskman
+# 磁盘管理
+CONFIG_PACKAGE_luci-app-diskman=y
+CONFIG_PACKAGE_luci-i18n-diskman-zh-cn=y
 
-# 已移出编译：statistics / collectd / rrdtool1
+# 系统监控
+CONFIG_PACKAGE_collectd=y
+CONFIG_PACKAGE_rrdtool1=y
+CONFIG_PACKAGE_luci-app-statistics=y
+CONFIG_PACKAGE_luci-i18n-statistics-zh-cn=y
 
 # zram
 CONFIG_PACKAGE_kmod-zram=y

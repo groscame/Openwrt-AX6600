@@ -40,6 +40,8 @@ set -u
 : "${WORK:=/root/ax6600-update}"     # 下载目录（overlay，非 /tmp 内存盘）
 : "${BACKDIR:=/mnt/storage/ax6600-backup}"   # 备份目录（eMMC 大分区）
 : "${MIN_TARGET_MB:=200}"           # 目标槽最小尺寸（本机 rootfs=1024MB，安全）
+# GitHub 直连失败时的回退镜像（按顺序尝试）。没有 OpenClash/代理时也能提高成功率。
+: "${MIRRORS:=https://ghfast.top/ https://gh-proxy.com/}"
 
 CONF=/etc/ax6600-update.conf
 [ -f "$CONF" ] && . "$CONF"
@@ -100,23 +102,31 @@ fi
 cleanup() { rmdir "$LOCK" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
-# 带重试的 GET 到 stdout
+# 带重试的 GET 到 stdout：直连优先，失败后按 MIRRORS 逐个尝试。
+# 注意：此函数的 stdout 会被调用方捕获，警告必须写 stderr。
 fetch() {
-	_try=0
+	_url="$1"; _try=0; _m
 	while [ "$_try" -lt 3 ]; do
 		_try=$((_try + 1))
 		if curl -fsSL --connect-timeout 15 --max-time 60 \
-			--retry 2 --retry-delay 3 -A "$UA" "$1" 2>/dev/null; then
+			--retry 2 --retry-delay 3 -A "$UA" "$_url" 2>/dev/null; then
 			return 0
 		fi
 		sleep 3
 	done
+	for _m in $MIRRORS; do
+		echo "WARN: GitHub 直连失败，尝试镜像 ${_m}${_url}" >&2
+		if curl -fsSL --connect-timeout 15 --max-time 60 \
+			--retry 2 --retry-delay 3 -A "$UA" "${_m}${_url}" 2>/dev/null; then
+			return 0
+		fi
+	done
 	return 1
 }
 
-# 带断点续传的下载到文件
+# 带断点续传的下载到文件：直连优先，失败后按 MIRRORS 逐个尝试。
 fetch_to() {
-	_url=$1; _out=$2; _max=${3:-600}; _try=0
+	_url=$1; _out=$2; _max=${3:-600}; _try=0; _m
 	while [ "$_try" -lt 3 ]; do
 		_try=$((_try + 1))
 		if curl -fsSL --connect-timeout 15 --max-time "$_max" \
@@ -126,6 +136,15 @@ fetch_to() {
 		warn "第 $_try 次下载失败，3 秒后续传：$_out"
 		sleep 3
 	done
+	for _m in $MIRRORS; do
+		warn "直连下载失败，尝试镜像：${_m}${_url}"
+		rm -f "$_out"
+		if curl -fsSL --connect-timeout 15 --max-time "$_max" \
+			--retry 2 --retry-delay 3 -A "$UA" -o "$_out" "${_m}${_url}" 2>/dev/null; then
+			return 0
+		fi
+	done
+	rm -f "$_out"
 	return 1
 }
 
@@ -226,7 +245,7 @@ read_local_version() {
 # =============================================================================
 discover_release() {
 	ATOM=$(fetch "https://github.com/$REPO/releases.atom") \
-		|| die "无法获取 releases.atom（检查 WAN/DNS/代理）" 2
+		|| die "无法获取 releases.atom：GitHub 直连与镜像均不可达。请确认 OpenClash/代理是否运行，或直连是否可访问 GitHub" 2
 	[ -n "$ATOM" ] || die "releases.atom 为空" 2
 
 	TAG=""
