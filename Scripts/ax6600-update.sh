@@ -105,7 +105,7 @@ trap cleanup EXIT INT TERM
 # 带重试的 GET 到 stdout：直连优先，失败后按 MIRRORS 逐个尝试。
 # 注意：此函数的 stdout 会被调用方捕获，警告必须写 stderr。
 fetch() {
-	_url="$1"; _try=0; _m
+	_url="$1"; _try=0
 	while [ "$_try" -lt 3 ]; do
 		_try=$((_try + 1))
 		if curl -fsSL --connect-timeout 15 --max-time 60 \
@@ -126,7 +126,7 @@ fetch() {
 
 # 带断点续传的下载到文件：直连优先，失败后按 MIRRORS 逐个尝试。
 fetch_to() {
-	_url=$1; _out=$2; _max=${3:-600}; _try=0; _m
+	_url=$1; _out=$2; _max=${3:-600}; _try=0
 	while [ "$_try" -lt 3 ]; do
 		_try=$((_try + 1))
 		if curl -fsSL --connect-timeout 15 --max-time "$_max" \
