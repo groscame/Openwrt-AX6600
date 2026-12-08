@@ -38,14 +38,11 @@ env:
   SOURCE_REPO: ones20250/immortalwrt_ipq
   SOURCE_BRANCH: owrt
   STATE_BRANCH: build-state
-  # 固件构建实际使用的外部插件源（与 Scripts/Packages.sh、WRT-CORE 的 passwall_packages feed 对应）。
-  # 任一插件源的 HEAD 变化都会触发一次编译，满足“只要有一个插件需要更新就编译”。
+  # 只跟踪实际编入固件的插件源。PassWall/PassWall2/partexp 已按需化，不再跟踪，
+  # 避免它们更新时触发无意义编译。任一保留源的 HEAD 变化仍会触发编译。
   PLUGIN_REPOS: |
     vernesong/OpenClash master
-    Openwrt-Passwall/openwrt-passwall2 main
-    sirpdboy/luci-app-partexp main
     ones20250/packages main
-    Openwrt-Passwall/openwrt-passwall-packages main
 
 jobs:
   upstream-check:
