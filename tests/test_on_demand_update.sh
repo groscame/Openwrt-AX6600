@@ -124,6 +124,8 @@ done
 assert_contains "$UPDATER" '跳过无本机 sysupgrade 固件的 Release'
 assert_contains "$UPDATER" '不再回退到通用文件名'
 assert_contains "$UPDATER" '备份目录不能位于下载目录内'
+assert_contains "$UPDATER" 'rm -f "$WORK/sha256sums.txt"'
+assert_contains "$UPDATER" 'API digest'
 assert_contains "$UPDATER" '下载目录不能位于备份目录内'
 
 WINDOW_CALL_LINE=$(grep -n 'MODE" = "apply" ] && check_window' "$UPDATER" | cut -d: -f1)

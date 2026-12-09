@@ -382,11 +382,24 @@ download_firmware() {
 	mv -f "$WORK/$BIN.part" "$WORK/$BIN"
 
 	log "下载 sha256sums.txt 并校验..."
+	# 必须先删除旧校验文件：fetch_to 使用 curl -C - 续传，
+	# 否则上一版本的 sha256sums.txt 会让续传从旧文件末尾开始，内容不会更新。
+	rm -f "$WORK/sha256sums.txt"
 	fetch_to "$BASE/sha256sums.txt" "$WORK/sha256sums.txt" 60 \
 		|| die "sha256sums.txt 下载失败" 4
 
 	EXPECT=$(awk -v f="$BIN" '$2 == f || $2 == "*"f { print $1; exit }' "$WORK/sha256sums.txt")
-	[ -n "$EXPECT" ] || die "sha256sums.txt 中没有 $BIN 的记录" 4
+	if [ -z "$EXPECT" ]; then
+		# 兜底：校验文件缺少条目时，用 GitHub API 的资产 digest（仅一次 API 调用）
+		warn "sha256sums.txt 缺少 ${BIN} 的记录，尝试 GitHub API digest"
+		API_JSON=$(fetch "https://api.github.com/repos/$REPO/releases/tags/$TAG" || true)
+		if [ -n "$API_JSON" ]; then
+			EXPECT=$(printf '%s' "$API_JSON" | \
+				grep -o "\"name\":\"$BIN\"[^]]*\"digest\":\"sha256:[0-9a-f]*\"" | \
+				grep -o 'sha256:[0-9a-f]*' | head -n1 | cut -d: -f2)
+		fi
+	fi
+	[ -n "$EXPECT" ] || die "sha256sums.txt 中没有 $BIN 的记录，且 API digest 不可用" 4
 	ACTUAL=$(sha256sum "$WORK/$BIN" | awk '{print $1}')
 	[ "$EXPECT" = "$ACTUAL" ] || die "SHA256 不匹配（期望 ${EXPECT} 实际 ${ACTUAL}）" 4
 	log "SHA256 校验通过：$ACTUAL"
