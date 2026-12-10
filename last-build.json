@@ -1,12 +1,12 @@
 {
   "source_repo": "ones20250/immortalwrt_ipq",
   "source_branch": "owrt",
-  "source_sha": "b516c96c4410dabd3949ed5bbc29535d61f94c0c",
-  "source_short": "b516c96",
+  "source_sha": "e947ea564637fc4298be0a72ac718c0d8f97bccc",
+  "source_short": "e947ea5",
   "plugin_fp": "06b4b8c74f80bff697cb4ef99faf87fd2d052a7a883cf4de6cc73c0102fac616",
-  "recorded_at_utc": "2026-12-08T07:43:19Z",
-  "recorded_at_cn": "2026-12-08 15:43:19",
-  "workflow_run": "48007985514",
+  "recorded_at_utc": "2026-12-10T12:46:33Z",
+  "recorded_at_cn": "2026-12-10 20:46:33",
+  "workflow_run": "48511695191",
   "workflow_run_attempt": "1",
-  "event": "workflow_dispatch"
+  "event": "schedule"
 }
