@@ -20,5 +20,7 @@ if git ls-remote --exit-code --heads origin "refs/heads/$STATE_BRANCH" >/dev/nul
 else
   # 首次运行：从当前 checkout 建孤儿分支并清空主分支内容。
   git checkout --orphan "$STATE_BRANCH"
-  git rm -rf .
+  # 工作区可能本就为空（例如远程 HEAD 指向不存在的分支），此时没有可删的文件。
+  git rm -rf . >/dev/null 2>&1 || true
+  git rm -rf --cached . >/dev/null 2>&1 || true
 fi

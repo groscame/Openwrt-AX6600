@@ -15,6 +15,8 @@
 #   ax6600-update backup    仅备份当前固件与配置
 #   ax6600-update apply     完整流程：备份→下载→校验→刷机
 #   ax6600-update clean     清理已下载固件（保留备份）
+#   ax6600-update pause [N] 暂停自动升级 N 小时（默认 24），用于长时间跑任务
+#   ax6600-update resume    立即取消暂停
 #
 # 退出码：0=成功/已最新  2=网络失败  3=资产或空间不足
 #         4=下载或校验失败  5=机型/分区预检失败  6=安全闸门拦截
@@ -40,6 +42,7 @@ set -u
 : "${WORK:=/root/ax6600-update}"     # 下载目录（overlay，非 /tmp 内存盘）
 : "${BACKDIR:=/mnt/storage/ax6600-backup}"   # 备份目录（eMMC 大分区）
 : "${MIN_TARGET_MB:=200}"           # 目标槽最小尺寸（本机 rootfs=1024MB，安全）
+: "${PAUSE_FILE:=/etc/ax6600-update.pause}"  # 暂停标记（放在 /etc，随配置保留）
 # GitHub 直连失败时的回退镜像（按顺序尝试）。没有 OpenClash/代理时也能提高成功率。
 : "${MIRRORS:=https://ghfast.top/ https://gh-proxy.com/}"
 
@@ -462,14 +465,58 @@ safety_gates() {
 # 主流程
 # =============================================================================
 case "$MODE" in
-	check|fetch|apply|backup|clean) : ;;
-	*) die "未知模式 '$MODE'（可用 check/fetch/apply/backup/clean）" 1 ;;
+	check|fetch|apply|backup|clean|pause|resume) : ;;
+	*) die "未知模式 '$MODE'（可用 check/fetch/apply/backup/clean/pause/resume）" 1 ;;
 esac
 
 [ "$MODE" = "clean" ] && { rm -rf "$WORK" 2>/dev/null; log "已清理 ${WORK}（备份保留在 ${BACKDIR}）"; exit 0; }
 
+# 暂停 / 恢复自动升级：标记文件记录到期时间（epoch 秒）。
+# 暂停期间 apply 直接退出，不做下载、不备份、不刷机；check 仍可查看版本。
+read_pause_until() {
+	[ -f "$PAUSE_FILE" ] || return 1
+	_until=$(sed -n 's/^UNTIL=//p' "$PAUSE_FILE" 2>/dev/null | head -n1)
+	case "$_until" in ''|*[!0-9]*) return 1 ;; esac
+	echo "$_until"
+	return 0
+}
+
+if [ "$MODE" = "pause" ]; then
+	_hours="${2:-24}"
+	case "$_hours" in ''|*[!0-9]*) die "暂停时长必须是整数小时，例如：ax6600-update pause 24" 1 ;; esac
+	[ "$_hours" -ge 1 ] && [ "$_hours" -le 720 ] || die "暂停时长需在 1-720 小时之间" 1
+	_until=$(( $(date +%s) + _hours * 3600 ))
+	{
+		echo "# ax6600-update 暂停标记，到期自动恢复"
+		echo "UNTIL=$_until"
+		echo "PAUSED_AT=$(date '+%F %T')"
+		echo "HOURS=$_hours"
+	} > "$PAUSE_FILE"
+	log "已暂停自动升级 ${_hours} 小时，到期时间：$(date -d "@$_until" '+%F %T' 2>/dev/null || echo "$_until")"
+	exit 0
+fi
+
+if [ "$MODE" = "resume" ]; then
+	rm -f "$PAUSE_FILE"
+	log "已恢复自动升级（删除暂停标记 $PAUSE_FILE）"
+	exit 0
+fi
+
 read_local_version
 detect_partition_layout
+
+# 暂停期内不执行任何刷机动作（先于下载与备份判断，避免浪费流量）。
+if [ "$MODE" = "apply" ]; then
+	if _pu=$(read_pause_until); then
+		_now=$(date +%s)
+		if [ "$_now" -lt "$_pu" ]; then
+			log "自动升级处于暂停期（至 $(date -d "@$_pu" '+%F %T' 2>/dev/null || echo "$_pu")），本次跳过。恢复：ax6600-update resume"
+			exit 0
+		fi
+		log "暂停期已结束，删除过期标记 $PAUSE_FILE"
+		rm -f "$PAUSE_FILE"
+	fi
+fi
 
 [ "$MODE" = "backup" ] && { do_backup; log "仅备份完成"; exit 0; }
 
