@@ -2,10 +2,12 @@
 # ax6600-netcheck：周期性自检并自动修复常见网络问题，避免每次人工排查。
 #
 # 检查项：
-#   1) tailor：tailscale.com / tailscale.io 被误设为 DIRECT 时，改回 PROXY
+#   1) tailor：tailscale.com / tailscale.io 被误设为 DIRECT 时，改回策略组
 #      （只改这两行，tailscale 控制面 controlplane.tailscale.com 保持 DIRECT）
 #   2) DNS：dnsmasq 的 localservice 被改回 0 时恢复为 1
 #   3) 更新器：/etc/ax6600-update.sh 不存在或不可执行时告警到系统日志
+#   4) ubusd/rpcd fd 接近上限时重启 rpcd 释放连接（2026-12-24 故障防护）
+#   5) crond 丢失时自动拉起，避免 02:30 自动更新与自检静默失效
 #
 # 用法：ax6600-netcheck [--dry-run]
 set -u
@@ -20,6 +22,7 @@ DRY=0
 log() { logger -t ax6600-netcheck "$*" 2>/dev/null; echo "$*"; }
 
 changed=0
+rules_changed=0
 
 # 1) tailscale 规则
 if [ -f "$RULES" ]; then
@@ -42,6 +45,7 @@ if [ -f "$RULES" ]; then
 			' "$RULES" > "$RULES.axnew" && mv "$RULES.axnew" "$RULES"
 		fi
 		changed=1
+		rules_changed=1
 	fi
 fi
 
@@ -50,6 +54,7 @@ if [ "$(uci -q get dhcp.@dnsmasq[0].localservice 2>/dev/null)" = "0" ]; then
 	log "dnsmasq localservice=0，恢复为 1（只服务内网）"
 	[ "$DRY" -eq 0 ] && { uci set dhcp.@dnsmasq[0].localservice='1'; uci commit dhcp; }
 	changed=1
+	rules_changed=1
 fi
 
 # 3) 更新器存在性
@@ -82,8 +87,8 @@ if ! pidof crond >/dev/null 2>&1; then
 	changed=1
 fi
 
-# 有改动才重载 OpenClash（避免无谓中断）
-if [ "$changed" -eq 1 ] && [ "$DRY" -eq 0 ]; then
+# 只有规则/DNS 有变更才重载 OpenClash；fd 回收与拉起 crond 不应中断代理。
+if [ "$rules_changed" -eq 1 ] && [ "$DRY" -eq 0 ]; then
 	log "规则有变更，重启 OpenClash 使生效"
 	/etc/init.d/openclash restart >/dev/null 2>&1 || log "WARN: OpenClash 重启失败"
 fi
