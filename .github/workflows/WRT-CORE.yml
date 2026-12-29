@@ -401,6 +401,26 @@ jobs:
             fi
           fi
 
+          # 上游 Kconfig 中 BUILD_BINDGEN / USE_CBINDGEN 带 default y，defconfig 会把
+          # prepare-build-host.sh 写入的“不启用”重新打开。本机不构建 Mesa Rust /
+          # 内核 Rust，因此在 defconfig 之后显式关闭，避免断言失败和多余的 host 工具编译。
+          sed -i \
+            -e '/^CONFIG_BUILD_BINDGEN=/d' \
+            -e '/^# CONFIG_BUILD_BINDGEN is not set$/d' \
+            -e '/^CONFIG_USE_CBINDGEN=/d' \
+            -e '/^# CONFIG_USE_CBINDGEN is not set$/d' \
+            -e '/^CONFIG_USE_CORROSION=/d' \
+            -e '/^# CONFIG_USE_CORROSION is not set$/d' \
+            -e '/^CONFIG_KERNEL_RUST=/d' \
+            -e '/^# CONFIG_KERNEL_RUST is not set$/d' \
+            .config
+          printf '%s\n' \
+            '# CONFIG_KERNEL_RUST is not set' \
+            '# CONFIG_BUILD_BINDGEN is not set' \
+            '# CONFIG_USE_CBINDGEN is not set' \
+            '# CONFIG_USE_CORROSION is not set' \
+            >> .config
+
           echo "=== 正在执行 .config 配置断言校验 ==="
           FAIL=0
 
